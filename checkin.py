@@ -272,8 +272,14 @@ def run_account(index, session, jwt, device_id, verify_only=False):
             wait = random.uniform(10, 15)
             log("[%s] 签到请求已提交，等待 %.0f 秒后复核状态…" % (name, wait))
             time.sleep(wait)
-            state, _ = confirm_checked_in(token, device_id)
+            state, after_body = confirm_checked_in(token, device_id)
             if state == "checked":
+                # claim 接口返回的 credits 可能为 0，以复核状态中的当日奖励为准
+                if got <= 0 and isinstance(after_body, dict):
+                    try:
+                        got = int(after_body.get("credits", 0) or 0)
+                    except (TypeError, ValueError):
+                        got = 0
                 log("[%s] 复核成功：已签到，本次获得 %s 积分" % (name, got))
                 return _result(name, True, False, got, source, "签到成功，获得 %s 积分" % got)
             if state == "not_checked":

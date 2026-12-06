@@ -152,10 +152,15 @@ python read_session.py "C:\path\to\other-profile" --json # 指定配置目录
 
 ## 5. GitHub 侧自动化
 
-### 5.1 为什么需要 PAT
+### 5.1 为什么需要 API 凭据
 
-- Actions Secrets 只能通过 API 写入，而 **API 不接受账号密码**，只认 Token。
-- 有了 PAT 才能：写/更新 Secrets、读取运行日志、触发工作流。
+- Actions Secrets 只能通过 API 写入；GitHub 已关闭「账号密码」直接用于 git/API，必须使用 Token。
+- 获取 Token 有两条路：
+  1. **OAuth 授权（实测可用，推荐）**：在 GitHub 授权页输入账号 + 密码 + 8 位邮箱验证码，
+     授权成功后凭据由本机 Git Credential Manager 保存，之后 push / 写 Secrets / 读日志全部自动，
+     **无需再手动创建 PAT**。
+  2. **Fine-grained PAT**：手动创建，适合不想走 OAuth 或在多台机器复用的场景。
+- 无论哪种方式，凭据都只在本机保存，不要提交到仓库。
 
 ### 5.2 权限（最小化）
 
@@ -244,12 +249,13 @@ schtasks /Create /TN "TraeSecretSync" /SC HOURLY /MO 6 /F ^
 | 2 | 拷贝 `%APPDATA%\TraeTools\` 下的 `login-host`、`read_session.py`、`sync_secrets.py` | 否 |
 | 3 | 首次登录各账号：运行 `login-host\run_login.cmd`，登录后自动写出 `last_login.json` | **可能需要一次短信验证码** |
 | 4 | `python read_session.py "profile目录" --verify` 确认 uid | 否 |
-| 5 | 保存 PAT（DPAPI）并 `sync_secrets.py` 写入 `TRAE_SESSION[_N]` | 仅首次需要创建 PAT |
+| 5 | 完成 GitHub OAuth 授权（账号+密码+8 位验证码）或创建 PAT；保存凭据（DPAPI）并 `sync_secrets.py` 写入 `TRAE_SESSION[_N]` | 仅首次授权 |
 | 6 | 推送 workflow 改动到 main（或网页编辑） | 否* |
 | 7 | 触发一次 `workflow_dispatch`（mode=verify），确认所有账号 ✅ | 否 |
 | 8 | 创建每 6 小时同步计划任务 | 否 |
 
-\* 推送使用 PAT 或 SSH Key 即可免交互；GitHub 首次 2FA 需人工一次。
+\* 推送使用 OAuth 凭据（已保存在 Git Credential Manager）或 PAT/SSH Key 即可免交互；
+   GitHub 的首次授权需要一次「账号+密码+8 位邮箱验证码」，完成后不再需要人工。
 
 ---
 
@@ -315,7 +321,8 @@ autosign.md                     # 本规范
 ## 12. 已知限制（务必知悉）
 
 1. **Trae 首次登录/SSO 过期**需要短信验证码；这是平台强制的身份验证，任何脚本都无法合法绕过。
-2. **GitHub 首次登录/2FA** 同理；PAT 必须由账号所有者在浏览器创建一次。
+2. **GitHub 密码不能直接用于 git/API**，需要先完成一次 OAuth 授权（含 8 位邮箱验证码），
+   或创建一次 PAT；授权成功后凭据保存在本机，日常操作全自动。
 3. GitHub Actions 的 `schedule` 只对**默认分支**生效，且长时间无提交可能被自动停用。
 4. 账号 1 若只存在于另一台电脑，本机无法替它续期；需从该电脑导出 session，或在该电脑部署本规范。
 
