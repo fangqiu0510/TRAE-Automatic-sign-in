@@ -73,6 +73,8 @@ public class GitHubApiClient
     private const string ClientId = "Ov23lix0Kb9ldJHrOpKv";
     private const string SourceOwner = "star620";
     private const string SourceRepo = "TraeTools";
+    /// <summary>云端签到支持的账号上限（需与 checkin.yml 中的 secret 映射保持一致）。</summary>
+    public const int MaxCloudAccounts = 4;
     public const string SessionSecretName = "TRAE_SESSION";
     public const string DeviceIdSecretName = "TRAE_DEVICE_ID";
     public const string FeishuWebhookSecretName = "FEISHU_WEBHOOK";

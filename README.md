@@ -12,7 +12,7 @@ TraeTools 是对 **TRAE-Checkin** 的重构版，并集成了 **Trea-Switch** �
 ## 功能特性
 
 - **多账号每日签到**：一页管理多个 Trae 账号，一键签到全部启用账号；自动签到可设定时间，到点自动执行
-- **云端签到（永不掉线）**：一键把签到任务部署到你自己的 GitHub fork（GitHub Actions 每天 08:00 运行），无需电脑开机
+- **云端签到（永不掉线）**：一键把签到任务部署到你自己的 GitHub fork（GitHub Actions 每天 08:00 后自动运行），无需电脑开机
 - **账号切换**：为每个账号备份登录态（vault），一键冷切换客户端账号，失败自动回滚
 - **用量统计**：按会话展示模型 / 输入输出 Token / 缓存命中率 / 积分消耗，并本地持久化；另含「积分快过期提醒」
 - **账号资料**：展示每个账号的昵称 / 脱敏手机号 / 头像 / 学生认证徽章
@@ -63,9 +63,13 @@ dotnet build -c Release
 ### 4. 云端签到（部署到 GitHub Actions）
 1. `云端签到` 页点击「授权 GitHub」（设备码授权，无需密码，仅需 repo 权限）
 2. 点击「一键部署到云端」：程序自动 fork 本仓库 → 写入每个账号的 `TRAE_SESSION` / `TRAE_DEVICE_ID` secret → 启用并触发验证运行
-3. 验证成功即生效：**每天北京时间 08:00** 自动签到，即使本机关机也不中断
+3. 验证成功即生效：**每天北京时间 08:00 后自动签到**（带随机错峰），即使本机关机也不中断
 
-部署原理：fork 仓库中的 `.github/workflows/checkin.yml` 定时运行 `checkin.py`，脚本用 `X-Cloudide-Session` 换取新 JWT 后调用签到接口（仅依赖 Python 标准库）。
+部署原理：fork 仓库中的 `.github/workflows/checkin.yml` 定时运行 `checkin.py`。脚本会先查签到状态（今日已签则直接成功），再用 `X-Cloudide-Session` 换取新 JWT；JWT 失效会自动回退到 Session，网络异常与风控 9074 会自动重试，领取成功后还会等待 10-15 秒复核是否真正到账。仅依赖 Python 标准库。
+
+> 凭证自动续传：重新登录或导入本机登录态后，桌面端会自动把新的 `TRAE_SESSION` / `TRAE_DEVICE_ID` 写回已部署的 GitHub secret（需保持 GitHub 授权且 fork 存在），无需手动重新部署。
+
+> 手动排查：Actions 页选择 `Trae Daily Checkin` → `Run workflow`，`mode` 选 `verify`，可只验证 secret 是否有效，不领取积分。
 
 > 从旧版 TRAE-Checkin 迁移：已部署过旧 fork 的用户，在新版「重新部署」时会提示自动删除旧 fork 并重建，无需手动去网页操作。旧 fork 仓库可自行删除。
 
@@ -76,13 +80,13 @@ dotnet build -c Release
 
 | 现象 | 说明 / 处理 |
 |---|---|
-| 签到提示「当前参与用户太多」 | Trae 风控：同设备/网络频繁请求触发。建议错开 08:00 高峰、减少账号数、不同账号用独立设备号 |
+| 签到提示「当前参与用户太多」 | Trae 风控：同设备/网络频繁请求触发。定时任务已默认随机延迟错峰；仍有问题可减少账号数、为不同账号使用独立设备号 |
 | 云端部署 HTTP 401 | GitHub 授权失效或权限不足：点「重新授权」；仍失败则自动删除旧 fork 重建 |
 | 云端提示「未找到 workflow」 | 旧 fork 早于本仓库添加 checkin.yml：按提示一键「删除并重建 fork」即可自愈 |
 | 签到 0 积分 | 当日已签过（重复签到不加分），或非会员当日基础 150 分已到账 |
 | Token 失效 | 程序会用 `X-Cloudide-Session` 静默换新；彻底失效时提示重新登录 |
 
-> 云端签到凭证 `TRAE_SESSION` 有效期约 14 天，过期后请在软件内重新登录并重新部署。
+> 云端签到凭证 `TRAE_SESSION` 有效期约 14 天；过期后 Actions 会明确提示 401，请在软件内重新登录并重新部署。也支持 `TRAE_JWT` secret（约 8 小时），仅用于临时验证，日常请以 `TRAE_SESSION` 为准。
 
 ## 开发者
 

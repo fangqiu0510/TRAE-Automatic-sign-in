@@ -322,6 +322,7 @@ public class AppConfig
                 AccountUid = a.AccountUid,
                 TokenUpdatedAt = a.TokenUpdatedAt,
                 LastCheckinDate = a.LastCheckinDate,
+                CloudSecretSignature = a.CloudSecretSignature,
                 RemainingCredits = a.RemainingCredits,
                 Enabled = a.Enabled,
                 IsMember = a.IsMember,

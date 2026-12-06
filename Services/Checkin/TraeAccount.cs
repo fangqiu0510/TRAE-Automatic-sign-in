@@ -24,6 +24,11 @@ public class TraeAccount
     public DateTime? TokenUpdatedAt { get; set; }
     /// <summary>该账号最近一次本地签到日期。</summary>
     public DateTime? LastCheckinDate { get; set; }
+    /// <summary>
+    /// 最近一次成功写入 GitHub Actions secret 的「Session + DeviceId」签名。
+    /// 本地凭证变化（重新登录/导入/换号）后与签名不一致，桌面端会自动同步云端 secret。
+    /// </summary>
+    public string? CloudSecretSignature { get; set; }
     /// <summary>该账号最近一次刷新/签到的剩余积分；-1 表示尚未获取过（仪表盘回退用全局 LastRemaining）。</summary>
     public double RemainingCredits { get; set; } = -1;
     /// <summary>是否参与本地自动签到与云端部署。</summary>

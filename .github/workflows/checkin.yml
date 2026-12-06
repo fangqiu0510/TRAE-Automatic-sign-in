@@ -4,7 +4,23 @@ on:
   schedule:
     # 北京时间每天 08:00（UTC 00:00）
     - cron: "0 0 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run=执行签到；verify=只检查凭证是否有效（不领取）"
+        type: choice
+        options:
+          - run
+          - verify
+        default: run
+      jitter_minutes:
+        description: "启动前随机延迟上限（分钟），用于错开签到高峰；0 表示不等待"
+        default: "0"
+
+# 同一时间只跑一个签到任务，避免重复领取与并发冲突
+concurrency:
+  group: trae-checkin
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -12,6 +28,8 @@ permissions:
 jobs:
   checkin:
     runs-on: ubuntu-latest
+    # 预留 10 分钟错峰 + 多账号等待/复核/重试的时间
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,13 +41,32 @@ jobs:
 
       - name: Run checkin
         env:
+          MODE: ${{ inputs.mode }}
+          # 定时任务默认随机延迟 10 分钟，错开 08:00 高峰；手动运行默认 0
+          JITTER_MINUTES: ${{ inputs.jitter_minutes || '10' }}
           TRAE_SESSION: ${{ secrets.TRAE_SESSION }}
+          TRAE_JWT: ${{ secrets.TRAE_JWT }}
           TRAE_DEVICE_ID: ${{ secrets.TRAE_DEVICE_ID }}
           TRAE_SESSION_2: ${{ secrets.TRAE_SESSION_2 }}
+          TRAE_JWT_2: ${{ secrets.TRAE_JWT_2 }}
           TRAE_DEVICE_ID_2: ${{ secrets.TRAE_DEVICE_ID_2 }}
           TRAE_SESSION_3: ${{ secrets.TRAE_SESSION_3 }}
+          TRAE_JWT_3: ${{ secrets.TRAE_JWT_3 }}
           TRAE_DEVICE_ID_3: ${{ secrets.TRAE_DEVICE_ID_3 }}
           TRAE_SESSION_4: ${{ secrets.TRAE_SESSION_4 }}
+          TRAE_JWT_4: ${{ secrets.TRAE_JWT_4 }}
           TRAE_DEVICE_ID_4: ${{ secrets.TRAE_DEVICE_ID_4 }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
-        run: python checkin.py
+        run: |
+          set -e
+          mode="${MODE:-run}"
+          jitter="${JITTER_MINUTES:-10}"
+          if [ "$mode" = "verify" ]; then
+            export TRAE_VERIFY_ONLY=1
+            jitter=0
+          fi
+          case "$jitter" in
+            ''|*[!0-9]*) jitter=0 ;;
+          esac
+          export TRAE_START_JITTER_MAX=$(( jitter * 60 ))
+          python checkin.py

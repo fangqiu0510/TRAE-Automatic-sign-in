@@ -61,7 +61,7 @@ public partial class CloudViewModel : ViewModelBase
     private GitHubDeviceCode? _pendingCode;
 
     /// <summary>云端最多部署的账号数（与 checkin.yml 显式枚举一致）。</summary>
-    private const int CloudAccountLimit = 4;
+    private const int CloudAccountLimit = GitHubApiClient.MaxCloudAccounts;
 
     public System.Collections.ObjectModel.ObservableCollection<CloudStep> Steps { get; } = new();
 
@@ -383,6 +383,13 @@ public partial class CloudViewModel : ViewModelBase
                     var sName = GitHubApiClient.SessionSecretNameFor(idx);
                     var dName = GitHubApiClient.DeviceSecretNameFor(idx);
 
+                    if (string.IsNullOrEmpty(acc.Session))
+                    {
+                        var label = string.IsNullOrWhiteSpace(acc.Name) ? $"账号 {idx}" : acc.Name!;
+                        AppendLog($"警告：{label} 缺少 Session。JWT 仅约 8 小时有效，无法支撑每日云端签到；" +
+                                  "请先重新登录该账号再部署，否则该账号云端签到会失败。");
+                    }
+
                     AppendLog($"正在写入 {sName} secret…");
                     if (!await _ghApi.SetSecretAsync(token, login, sName, acc.Session ?? "")) return false;
                     AppendLog($"{sName} 写入成功");
@@ -390,6 +397,8 @@ public partial class CloudViewModel : ViewModelBase
                     AppendLog($"正在写入 {dName} secret…");
                     if (!await _ghApi.SetSecretAsync(token, login, dName, acc.DeviceId ?? "")) return false;
                     AppendLog($"{dName} 写入成功");
+                    // 记录已同步签名：后续本地凭证没变时，启动/登录不会重复写 secret
+                    acc.CloudSecretSignature = CloudSecretSync.ComputeSignature(acc);
                 }
 
                 // 清理本次减少后遗留的多余 secret，避免云端误签已停用账号
@@ -408,6 +417,7 @@ public partial class CloudViewModel : ViewModelBase
                     if (!await _ghApi.SetSecretAsync(token, login, GitHubApiClient.FeishuWebhookSecretName, cfg.FeishuWebhook)) return false;
                     AppendLog("FEISHU_WEBHOOK 写入成功");
                 }
+                try { cfg.Save(); } catch { /* 忽略 */ }
                 return true;
             }
 

@@ -167,6 +167,9 @@ public partial class MainViewModel : ViewModelBase
         // 首次启动即按激活账号刷新仪表盘状态/积分/奖励（否则启动时只显示旧缓存，状态不更新）
         _ = _dashboard.RefreshAllAsync();
 
+        // 启动后自动把手上有变化的账号 Session/DeviceId 同步到已部署的 GitHub secret
+        _ = SyncCloudSecretsAsync();
+
         // 启动日志：记录账号概况，便于排查问题
         try
         {
@@ -182,6 +185,19 @@ public partial class MainViewModel : ViewModelBase
             }
         }
         catch { /* 启动日志失败不影响 */ }
+    }
+
+    /// <summary>后台把本地已变化的账号凭证同步到 GitHub secret；失败不影响启动。</summary>
+    private static async Task SyncCloudSecretsAsync()
+    {
+        try
+        {
+            int updated = await CloudSecretSync.SyncIfChangedAsync(
+                AppConfig, m => AccountHelpers.AppLog("cloud", "", m));
+            if (updated > 0)
+                AccountHelpers.AppLog("cloud", "", $"启动时自动同步了 {updated} 个账号的云端凭证");
+        }
+        catch { /* 后台同步失败不影响启动 */ }
     }
 
     public bool IsDashboardActive => CurrentPageKey == "dashboard";

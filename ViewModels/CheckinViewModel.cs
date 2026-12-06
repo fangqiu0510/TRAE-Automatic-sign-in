@@ -472,10 +472,19 @@ public partial class CheckinViewModel : ViewModelBase
         double gained = 0;
         try
         {
+            // Trae 的签到状态有延迟：等待 10-15 秒再复核，避免把「已成功但状态未刷新」当成失败
+            var verifyDelayMs = Random.Shared.Next(10_000, 15_001);
+            AccountHelpers.CheckinLog(displayName, $"等待 {verifyDelayMs / 1000} 秒后复核签到状态…");
+            await Task.Delay(verifyDelayMs);
+
             var after = await api.GetStatusAsync(acc.Token, acc.DeviceId);
             gained = TraeCheckin.CheckinEvaluator.ResolveGainedCredits(after ?? result, acc.IsMember);
             if (after != null)
+            {
                 AccountHelpers.CheckinLog(displayName, $"签到后 Status 查询：code={after.code}, credits={after.credits}, extra_credits={after.extra_credits}, checked_in={after.checked_in}，解析 gained={gained}");
+                if (!after.checked_in)
+                    AccountHelpers.CheckinLog(displayName, "等待后状态仍未显示已签到，领取可能未生效，请稍后在签到页复查");
+            }
         }
         catch (Exception ex) { AccountHelpers.CheckinLog(displayName, $"签到后 Status 查询异常：{ex.Message}"); }
 

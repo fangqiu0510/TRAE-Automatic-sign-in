@@ -311,6 +311,11 @@ public partial class LoginWindow : Window
             MainViewModel.AppConfig?.Save();
             AltStatus.Text = note;
             Close(true);
+
+            // 新 Session 立即自动同步到已部署的 GitHub secret（后台执行，不阻塞关窗）。
+            // 这样重新登录后云端签到凭证会自动更新，无需手动重新部署。
+            _ = CloudSecretSync.SyncIfChangedAsync(
+                MainViewModel.AppConfig, m => AccountHelpers.AppLog("cloud", "", m));
         }
         catch (Exception ex)
         {
