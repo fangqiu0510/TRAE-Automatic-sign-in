@@ -4,18 +4,23 @@
 Trae 每日签到脚本（GitHub Actions 版）
 
 原理：
-  Trae 网页端的 JWT 只有 8 小时有效期，但真正的会话凭证是 HttpOnly Cookie
-  `X-Cloudide-Session`（约 14 天有效）。本脚本通过该 Cookie 调用
-  `GetUserToken` 接口换取全新 JWT，再用新 JWT 执行每日签到。
+  签到接口使用 `Authorization: Cloud-IDE-JWT <token>` 鉴权。旧版网页端还可以用
+  HttpOnly Cookie `X-Cloudide-Session` 调用 `GetUserToken` 换取新 JWT；本脚本
+  两种凭证都支持，配置了 JWT 时直接使用，否则回退到 Cookie 换新 JWT。
 
 依赖：仅标准库，无第三方依赖。
 
-环境变量：
-  TRAE_SESSION        账号 1 的 X-Cloudide-Session Cookie（必填；后端兼容单账号部署）
+环境变量（账号 N 的 JWT 与 Session 二选一，JWT 优先）：
+  TRAE_JWT            账号 1 的 Authorization 值（Cloud-IDE-JWT ...，前缀可带可不带）
+  TRAE_SESSION        账号 1 的 X-Cloudide-Session Cookie
   TRAE_DEVICE_ID      账号 1 的 x-device-id，16 位数字（选填，缺省随机）
-  TRAE_SESSION_N      第 N(N≥2) 个账号的会话 Cookie；缺失即停止读取更多账号
+  TRAE_JWT_N          第 N(N≥2) 个账号的 JWT；缺失则读取 TRAE_SESSION_N
+  TRAE_SESSION_N      第 N 个账号的会话 Cookie
   TRAE_DEVICE_ID_N    第 N 个账号的 x-device-id（选填，缺省随机）
-  全部账号共享：       FEISHU_WEBHOOK（选填，签到后推送一条汇总）
+  TRAE_API_BASE       接口根地址（选填，默认 https://api.trae.cn）
+  TRAE_CHECKIN_DELAY_MIN  账号 2 起每次签到前的随机等待下限秒数（选填，默认 60）
+  TRAE_CHECKIN_DELAY_MAX  账号 2 起每次签到前的随机等待上限秒数（选填，默认 120）
+  FEISHU_WEBHOOK      全部账号共享，签到后推送一条汇总（选填）
 
 用法：
   python checkin.py
@@ -29,7 +34,18 @@ import sys
 import time
 import urllib.request
 
-BASE = "https://api.trae.cn"
+BASE = os.environ.get("TRAE_API_BASE", "https://api.trae.cn").rstrip("/")
+JWT_SCHEME = "Cloud-IDE-JWT "
+DEFAULT_DELAY_MIN = 60.0
+DEFAULT_DELAY_MAX = 120.0
+
+
+def normalize_jwt(raw: str) -> str:
+    """去掉 Authorization 可能带上的 Cloud-IDE-JWT 前缀和首尾空白。"""
+    s = raw.strip()
+    if s.lower().startswith(JWT_SCHEME.lower()):
+        s = s[len(JWT_SCHEME):].strip()
+    return s
 
 
 def _post(path, headers, body=""):
@@ -99,19 +115,55 @@ def beijing_now_str():
     return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def iter_sessions():
-    """按顺序产出 (账号序号, session, device_id)。账号 1 读 TRAE_SESSION；
-    之后依次读 TRAE_SESSION_2, TRAE_SESSION_3… 直到缺空为止。"""
-    s = os.environ.get("TRAE_SESSION", "").strip()
-    if s:
-        yield 1, s, os.environ.get("TRAE_DEVICE_ID", "").strip()
-    n = 2
+def iter_accounts():
+    """按顺序产出 (账号序号, session, jwt, device_id)。
+    账号 N 优先读 TRAE_JWT[_N]，否则读 TRAE_SESSION[_N]；两者都缺即停止。"""
+    n = 1
     while True:
-        s = os.environ.get("TRAE_SESSION_%d" % n, "").strip()
-        if not s:
+        suffix = "" if n == 1 else "_%d" % n
+        session = os.environ.get("TRAE_SESSION" + suffix, "").strip()
+        jwt = os.environ.get("TRAE_JWT" + suffix, "").strip()
+        if not session and not jwt:
             break
-        yield n, s, os.environ.get("TRAE_DEVICE_ID_%d" % n, "").strip()
+        yield n, session, jwt, os.environ.get("TRAE_DEVICE_ID" + suffix, "").strip()
         n += 1
+
+
+def parse_delay(name, default):
+    """读取一个等待秒数；空值用默认值，非法值告警后回退默认值。"""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        print("警告：%s=%r 不是数字，使用默认 %.0f 秒" % (name, raw, default))
+        return default
+    if value < 0:
+        print("警告：%s 不能为负数，按 0 秒处理" % name)
+        return 0.0
+    return value
+
+
+def get_delay_range():
+    """返回账号 2 起使用的随机等待区间（秒），默认 60-120 秒。"""
+    delay_min = parse_delay("TRAE_CHECKIN_DELAY_MIN", DEFAULT_DELAY_MIN)
+    delay_max = parse_delay("TRAE_CHECKIN_DELAY_MAX", DEFAULT_DELAY_MAX)
+    if delay_min > delay_max:
+        print("警告：TRAE_CHECKIN_DELAY_MIN 大于 MAX，已自动交换")
+        delay_min, delay_max = delay_max, delay_min
+    return delay_min, delay_max
+
+
+def random_wait(delay_min, delay_max, previous=None):
+    """返回区间内的随机秒数；尽量保证与上一次间隔至少相差 1 秒。"""
+    if delay_max <= delay_min:
+        return delay_min
+    for _ in range(20):
+        delay = random.uniform(delay_min, delay_max)
+        if previous is None or abs(delay - previous) >= 1.0:
+            return delay
+    return random.uniform(delay_min, delay_max)
 
 
 def random_device_id():
@@ -120,25 +172,34 @@ def random_device_id():
 
 
 def main():
-    accounts = list(iter_sessions())
+    accounts = list(iter_accounts())
     if not accounts:
-        print("错误：缺少环境变量 TRAE_SESSION")
+        print("错误：缺少环境变量 TRAE_JWT 或 TRAE_SESSION")
         sys.exit(1)
 
     webhook = os.environ.get("FEISHU_WEBHOOK", "").strip()
+    delay_min, delay_max = get_delay_range()
+    last_delay = None
     ok_names, fail_names = [], []
     all_ok = True
 
-    for index, session, device_id in accounts:
-        # 多账号之间错开 3~6 秒随机间隔，降低请求密度，规避 9074「参与用户太多」风控
+    for index, session, jwt, device_id in accounts:
+        # 账号 2 起每次签到前随机等待，默认 60-120 秒，降低请求密度
         if index > 1:
-            time.sleep(random.uniform(3, 6))
+            delay = random_wait(delay_min, delay_max, last_delay)
+            last_delay = delay
+            print("[账号 %d] 随机等待 %.1f 秒后签到（区间 %.0f-%.0f 秒）" % (index, delay, delay_min, delay_max))
+            time.sleep(delay)
         name = "账号 %d" % index
         device_id = device_id or random_device_id()
         print("[%s] device_id=%s" % (name, device_id))
         try:
-            token = get_token(session)
-            print("[%s] 已换取新 JWT，长度=%d" % (name, len(token)))
+            if jwt:
+                token = normalize_jwt(jwt)
+                print("[%s] 使用已配置的 Cloud-IDE-JWT，长度=%d" % (name, len(token)))
+            else:
+                token = get_token(session)
+                print("[%s] 已换取新 JWT，长度=%d" % (name, len(token)))
             result = checkin(token, device_id)
             body = result["body"]
             code = body.get("code", -1)
