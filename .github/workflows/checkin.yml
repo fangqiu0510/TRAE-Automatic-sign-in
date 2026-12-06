@@ -2,8 +2,8 @@ name: Trae Daily Checkin
 
 on:
   schedule:
-    # 北京时间每天 08:00（UTC 00:00）
-    - cron: "0 0 * * *"
+    # 北京时间 07:08 触发，再随机延迟 0–30 分钟 → 实际约 07:08–07:38（07:23 前后 15 分钟）
+    - cron: "8 23 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -42,8 +42,8 @@ jobs:
       - name: Run checkin
         env:
           MODE: ${{ inputs.mode }}
-          # 定时任务默认随机延迟 10 分钟，错开 08:00 高峰；手动运行默认 0
-          JITTER_MINUTES: ${{ inputs.jitter_minutes || '10' }}
+          # 定时任务默认随机延迟 30 分钟（配合 07:08 触发 → 07:08–07:38）；手动运行默认 0
+          JITTER_MINUTES: ${{ inputs.jitter_minutes || '30' }}
           TRAE_SESSION: ${{ secrets.TRAE_SESSION }}
           TRAE_JWT: ${{ secrets.TRAE_JWT }}
           TRAE_DEVICE_ID: ${{ secrets.TRAE_DEVICE_ID }}
