@@ -119,7 +119,25 @@ Content-Type: application/json
   注意新版 Chrome 可能使用 `v20`（app-bound），离线无法解密，需改用来源 B。
 - 若无法解密，可让对方导出 session 值（一次性），由本机 `sync_secrets.py` 直接写入。
 
-### 3.4 读取脚本
+### 3.4 在另一台电脑上提取（账号 1 场景）
+
+优先用浏览器 DevTools（无需安装任何东西）：
+
+1. 在该电脑用浏览器登录 `https://www.trae.cn`
+2. `F12` → **Application** → **Storage → Cookies** → `https://www.trae.cn`
+3. 找到 `X-Cloudide-Session`，复制它的 **Value**
+
+或用本脚本（需 Python + `cryptography`）：
+
+```powershell
+python read_session.py "%APPDATA%\Trae CN" --verify          # Trae 客户端
+python read_session.py "%APPDATA%\TraeTools\login-profile" --verify  # 本仓库登录宿主
+```
+
+> 注意：直接拷贝 `Cookies` 文件到另一台电脑**无法解密**（DPAPI 绑定该电脑的用户），
+> 必须在原电脑上取出值，只传递 session 字符串。
+
+### 3.5 读取脚本
 
 见附录 A：`read_session.py`。用法：
 

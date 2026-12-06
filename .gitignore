@@ -18,6 +18,12 @@ __pycache__/
 TraeTools输出/
 capture_backup/
 
+# 本地账号/密码等敏感信息（禁止入库）
+mailgithub.txt
+trae_session.txt
+*账号*.txt
+*密码*.txt
+
 # OS
 Thumbs.db
 .DS_Store
