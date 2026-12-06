@@ -187,15 +187,18 @@ ConvertFrom-SecureString $pat | Set-Content "$env:APPDATA\TraeTools\pat.dpapi"
 $pat = ConvertTo-SecureString (Get-Content "$env:APPDATA\TraeTools\pat.dpapi")
 ```
 
-- PAT 有效期建议 90 天，到期前轮换；泄露可立即在 GitHub 撤销。
+- OAuth 授权凭据无固定有效期，断开 GitHub 授权即失效；PAT 建议 90 天轮换，泄露可立即撤销。
+- 两种凭据都可按上面的 DPAPI 方式保存，供定时同步脚本使用。
 
 ### 5.4 写入 Secrets
 
 见附录 B：`sync_secrets.py`（使用 `PyNaCl` 做 sealed box 加密）。
 
+`--pat` 参数同时接受 PAT 和 OAuth 授权凭据（`gho_...`），二选一即可。
+
 ```powershell
 python sync_secrets.py --repo fangqiu0510/TRAE-Automatic-sign-in `
-  --name TRAE_SESSION_2 --value "<session>" --pat "<PAT>"
+  --name TRAE_SESSION_2 --value "<session>" --pat "<PAT 或 OAuth token>"
 ```
 
 批量同步（读取本机所有账号）：
