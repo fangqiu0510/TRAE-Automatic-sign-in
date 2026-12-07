@@ -14,11 +14,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # P2-2：主程序已升到 net10.0-windows（NativeAOT 前置）
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
 
@@ -26,7 +26,7 @@ jobs:
         run: dotnet build TraeTools.csproj -c Release --nologo
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: trae-tools-build
           path: bin/Release/net10.0-windows/
