@@ -1,0 +1,21 @@
+name: Schedule Probe
+
+# 临时诊断文件：仅验证 GitHub 的 schedule 事件是否能触发本仓库，验证后删除
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report trigger time
+        run: |
+          echo "event=${{ github.event_name }}"
+          echo "utc_now=$(date -u '+%Y-%m-%d %H:%M:%S')"
+          echo "beijing_now=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')"
