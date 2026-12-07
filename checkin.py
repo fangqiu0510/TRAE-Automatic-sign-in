@@ -173,7 +173,7 @@ def claim(name, token, device_id):
         device_id = random_device_id()
         attempt += 1
         log("[%s] 命中风控 9074，换新设备号 %s 重试（第 %d 次）" % (name, device_id, attempt))
-        time.sleep(random.uniform(0.8, 1.5))
+        time.sleep(random.uniform(45, 75))
         status, body = api_call("claim", token, device_id)
         if is_auth_failure(status, body):
             return False, 0, "凭证无效(HTTP %s)" % status, True, device_id
@@ -225,7 +225,7 @@ def run_account(index, session, jwt, device_id, verify_only=False):
     log("[%s] device_id=%s" % (name, device_id))
 
     auth_errors = []
-    last_reason = "缺少可用凭证"
+    last_reason = ""
 
     for token, source, error in iter_tokens(session, jwt):
         if not token:
@@ -300,7 +300,12 @@ def run_account(index, session, jwt, device_id, verify_only=False):
         break
 
     if auth_errors:
-        last_reason = "；".join(auth_errors[-2:])
+        if last_reason:
+            last_reason = "%s（另有凭证失效：%s）" % (last_reason, auth_errors[-1])
+        else:
+            last_reason = "；".join(auth_errors[-2:])
+    if not last_reason:
+        last_reason = "缺少可用凭证"
     return _result(name, False, False, 0, "", last_reason)
 
 

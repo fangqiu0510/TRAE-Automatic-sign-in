@@ -328,6 +328,17 @@ JITTER_MINUTES: ${{ inputs.jitter_minutes || '30' }}
 
 如果桌面端没有运行，云端仍会按旧 Secret 运行；Session 过期后需要打开桌面端重新登录一次。
 
+### 6.3 定时触发兜底（建议）
+
+GitHub 的 `schedule` 偶发延迟或漏触发（实测出现过 0 次 schedule 运行）。可在本机加兜底：
+
+- 计划任务 `TraeCheckinDispatch`：每天 07:08 启动
+- 脚本随机等待 0–30 分钟（07:08–07:38）
+- 调用 GitHub API `workflow_dispatch`（mode=run）
+- 与仓库 cron 并存；重复触发时，后一次看到「今日已签到」会直接跳过
+
+脚本位置：`%APPDATA%\TraeTools\dispatch_checkin.ps1`
+
 ---
 
 ## 7. 部署清单
