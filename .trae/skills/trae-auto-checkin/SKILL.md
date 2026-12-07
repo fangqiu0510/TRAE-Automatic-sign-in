@@ -51,6 +51,21 @@ GitHub 凭据也可直接从 Git Credential Manager 读取（`git credential fil
 4. **核查结果**：下载 `actions/runs/{id}/logs`，看每个账号的 `[账号 N]` 行与最终汇总；不要只看 conclusion=success。
 5. **核查定时**：`actions/runs?event=schedule` 的运行数才是「定时是否真的执行」的证据。
 
+## Git 同步（固定流程，不要每次重试直连）
+
+统一使用脚本 `scripts/git_sync.py`：
+
+```powershell
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py status   # 本地/远程 HEAD 是否一致
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py pull     # 直连失败自动改用镜像，再 ff-only 合并
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py push     # 直连失败自动改用 API 推送
+```
+
+- 通道顺序：拉取 = 直连 → `gh-proxy.com` 镜像；推送 = 直连 → GitHub API（blob → tree → commit → 更新 ref）。
+- API 推送逐个提交校验 blob/tree/commit 的 SHA 与本地完全一致，全部通过后才更新远程引用，**不会改写历史**；任一步不一致即中止。
+- 凭据自动读取 `GITHUB_TOKEN` 或 Git Credential Manager，不要打印。
+- API 推送不支持合并提交，遇到时先恢复直连或换网络。
+
 ## 排障速查（按此顺序，避免重走弯路）
 
 | 现象 | 处理 |
@@ -61,7 +76,7 @@ GitHub 凭据也可直接从 Git Credential Manager 读取（`git credential fil
 | 汇总报「JWT 失效」 | 看完整日志确认真因；Session 回退后的业务失败（如 9074）才是重点 |
 | uid 与预期不符 | 用 `GetUserInfo.UserID` 核对；JWT `data.id` 是内部 id，两者不同不代表拿错账号 |
 | Session 失效（200+1001 或 401） | 重新登录（需短信验证码，平台强制），再写 Secret；桌面端 CloudSecretSync 可自动同步 |
-| git fetch/push Connection reset | 改用 `gh-proxy.com` 镜像或 GitHub API；不要在直连上反复重试 |
+| git fetch/push Connection reset 或 443 无法连接 | 直接用 `scripts/git_sync.py pull/push`（自动切换镜像/API），不要在直连上反复重试 |
 | 跨机取凭证 | 只传 Session 字符串；Cookies 数据库有 DPAPI 用户绑定，拷贝无效 |
 
 ## 禁止事项

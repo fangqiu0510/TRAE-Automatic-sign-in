@@ -47,7 +47,7 @@ Content-Type: application/json
 | 4 | **失败被误报为「TRAE_JWT 已失效」** | 只看汇总，以为要重新登录 | JWT 失效后已自动回退 Session，真正失败是 9074；已修复汇总逻辑，优先显示业务失败原因 |
 | 5 | **uid 对不上，误判拿错账号** | 用 JWT `data.id` 对比公开 uid | 核对账号必须用 `GetUserInfo.Result.UserID`；`data.id` 是内部 id，两者可以不同 |
 | 6 | **GitHub 密码推送被拒** | 一度得出「只能 PAT、无法全自动」的结论 | 密码不能用于 git/API，但 **OAuth 授权（含邮箱验证码）后 GCM 凭据可全自动**；PAT 只是备选 |
-| 7 | **直连 github.com 反复 Connection reset** | 在同一通道反复重试 | git 协议被干扰时改用 `gh-proxy.com` 镜像或 GitHub API（API 一直可用） |
+| 7 | **直连 github.com 反复 Connection reset** | 在同一通道反复重试 | 统一用 `scripts/git_sync.py pull/push`（直连→镜像/API 自动切换），见**附录 D** |
 | 8 | **跨机拷贝 Cookies 文件无法解密** | 想直接复制 `Cookies` 数据库到本机 | DPAPI 绑定原 Windows 用户，只能传 Session 字符串 |
 | 9 | **多处会话同时修改仓库** | 定时从 07:23±15 被改成 00:13；`checkin.py` 文档字符串被误加一行邮箱 | 以远程 main 为准，改动后核对 cron；重要配置变更必须回写本文档 |
 
@@ -437,7 +437,7 @@ Services/Checkin/CloudSecretSync.cs  # 桌面端自动同步 Secret
 | 定时配置正确但 `schedule` 运行数为 0 | 平台侧未调度（配置本身无问题） | 不要反复改 cron 试错；用兜底触发并观察次日记录 |
 | 日志显示「获得 0 积分」 | `claim` 响应不含 credits 字段 | 以复核 `status.credits` 为准（脚本已修复） |
 | 汇总只报「TRAE_JWT 已失效」 | 旧版本汇总覆盖了真实失败原因 | 看完整日志；新版本会同时显示业务失败原因（如 9074） |
-| `git fetch/push` 反复 Connection reset | 直连 git 协议被干扰 | 改用 `gh-proxy.com` 镜像或 GitHub API 同步 |
+| `git fetch/push` 反复 Connection reset | 直连 git 协议被干扰 | 直接用 `scripts/git_sync.py pull/push`（自动切换镜像/API），见附录 D |
 
 ---
 
@@ -624,3 +624,39 @@ jobs:
           export TRAE_START_JITTER_MAX=$(( JITTER_MINUTES * 60 ))
           python checkin.py
 ```
+
+---
+
+## 附录 D：GitHub 同步通道与故障切换（避免每次同步踩坑）
+
+本机实测网络特征：
+
+- `github.com:443` 的 git 智能协议经常被重置，严重时 TCP 直接无法连接；
+- `api.github.com` 的 REST API 稳定可用；
+- `gh-proxy.com` 镜像、`codeload.github.com` 归档下载可用。
+
+因此**不要每次手工重试直连**，统一使用脚本：
+
+```powershell
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py status   # 本地/远程 HEAD 是否一致
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py pull     # 拉取
+python .trae/skills/trae-auto-checkin/scripts/git_sync.py push     # 推送
+```
+
+| 操作 | 通道顺序 |
+|---|---|
+| 拉取 | 直连 `git fetch origin`（最多 2 次）→ `gh-proxy.com` 镜像 fetch → `merge --ff-only` |
+| 推送 | 直连 `git push origin main`（最多 2 次）→ GitHub API 推送 |
+
+API 推送的原理与安全保证：
+
+1. 对 `origin/main..HEAD` 的每个提交，逐个上传变更文件的 blob（取 git 对象库原始字节，避免 CRLF/LF 差异）；
+2. 基于父提交 tree 创建新 tree，**校验 SHA 与本地一致**；
+3. 用原始 message、author/committer 时间戳创建 commit，**校验 SHA 与本地一致**；
+4. 全部提交校验通过后，才 `PATCH refs/heads/main` 更新远程引用。
+
+任何一步不一致都会中止，远程引用不会被修改，因此**不会产生分叉、不会重写历史**。
+推送成功后本地与远程的提交 SHA 完全相同。
+
+限制：API 推送暂不支持合并提交；遇到时请恢复直连或更换网络。
+凭据自动读取 `GITHUB_TOKEN` 或 Git Credential Manager，不要打印到日志。
