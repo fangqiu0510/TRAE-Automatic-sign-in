@@ -2,9 +2,8 @@ name: Trae Daily Checkin
 
 on:
   schedule:
-    # 北京时间 00:13 触发；3 个账号串行，账号 2、3 开始前各随机等待 6–12 分钟，
-    # 最晚约 00:37 完成，落在 00:13–00:40 窗口内
-    - cron: "13 16 * * *"
+    # 临时探测：北京时间 16:20 触发，验证新提交身份下 schedule 是否恢复派发
+    - cron: "20 8 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -42,7 +41,7 @@ jobs:
 
       - name: Run checkin
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: "verify" # 临时 schedule 探测只验证凭证，不领取积分
           # 临时 schedule 验证不做启动延迟；手动运行仍可通过输入项指定
           JITTER_MINUTES: ${{ inputs.jitter_minutes || '0' }}
           # 三个账号串行执行，账号 2、3 开始前分别随机等待 6–12 分钟
