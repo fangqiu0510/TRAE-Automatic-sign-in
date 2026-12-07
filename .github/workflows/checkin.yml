@@ -2,8 +2,8 @@ name: Trae Daily Checkin
 
 on:
   schedule:
-    # 临时验证 GitHub schedule：北京时间 11:50 触发；验证完成后恢复每日计划
-    - cron: "50 3 * * *"
+    # 临时验证 GitHub schedule：北京时间 12:40 触发；验证完成后恢复每日计划
+    - cron: "40 4 * * *"
   workflow_dispatch:
     inputs:
       mode:
