@@ -32,8 +32,24 @@ Content-Type: application/json
 必须知道的三个接口特性（均已在真实环境验证）：
 
 1. **失效凭证不一定返回 401**：常见为 `HTTP 200 + {"code":1001}`，必须按业务码判断。
-2. **风控返回 `9074`**（提示“参与用户太多”），脚本会换设备号重试，最多 5 次。
+2. **风控返回 `9074`**（提示“参与用户太多”），脚本会换设备号重试，最多 5 次，每次冷却 **45–75 秒**（早期版本只有约 1 秒，等同无效重试）。
 3. **签到状态有延迟**：`claim` 成功后等待 10–15 秒再查 `status` 复核。
+
+## 0.1 实测复盘：关键问题与走过的弯路（重点）
+
+> 以下都是真实发生、且**当时没有第一时间定位**的问题。排障时先对照此表，不要重走弯路。
+
+| # | 问题 | 走过的弯路 | 正确做法 / 修复 |
+|---|---|---|---|
+| 1 | **GitHub schedule 一次都没触发**（`event=schedule` 运行数为 0） | 只确认了「工作流 active、cron 正确、默认分支 main」，就假设会按时运行 | **配置正确 ≠ 平台会执行**。每天核对 `actions/runs?event=schedule`；并加本机兜底任务 `TraeCheckinDispatch` |
+| 2 | **9074 风控 5 次重试全失败** | 重试间隔 0.8–1.5 秒，5 次在约 4 秒内打完 | 冷却改为 **45–75 秒**；实测等待 120 秒后第 2 次即成功 |
+| 3 | **签到成功却显示 0 积分** | 误以为是账号权益/额度问题 | `claim` 成功只返回 `code/message`，**没有 credits 字段**；已改为用复核 `status.credits` 作为「本次获得」 |
+| 4 | **失败被误报为「TRAE_JWT 已失效」** | 只看汇总，以为要重新登录 | JWT 失效后已自动回退 Session，真正失败是 9074；已修复汇总逻辑，优先显示业务失败原因 |
+| 5 | **uid 对不上，误判拿错账号** | 用 JWT `data.id` 对比公开 uid | 核对账号必须用 `GetUserInfo.Result.UserID`；`data.id` 是内部 id，两者可以不同 |
+| 6 | **GitHub 密码推送被拒** | 一度得出「只能 PAT、无法全自动」的结论 | 密码不能用于 git/API，但 **OAuth 授权（含邮箱验证码）后 GCM 凭据可全自动**；PAT 只是备选 |
+| 7 | **直连 github.com 反复 Connection reset** | 在同一通道反复重试 | git 协议被干扰时改用 `gh-proxy.com` 镜像或 GitHub API（API 一直可用） |
+| 8 | **跨机拷贝 Cookies 文件无法解密** | 想直接复制 `Cookies` 数据库到本机 | DPAPI 绑定原 Windows 用户，只能传 Session 字符串 |
+| 9 | **多处会话同时修改仓库** | 定时从 07:23±15 被改成 00:13；`checkin.py` 文档字符串被误加一行邮箱 | 以远程 main 为准，改动后核对 cron；重要配置变更必须回写本文档 |
 
 ---
 
@@ -50,10 +66,11 @@ Chrome 已登录 trae.cn
         │
         ▼
 ③ GitHub Actions：.github/workflows/checkin.yml
-   北京时间 07:08 触发 + 0–30 分钟随机延迟
+   当前 cron：UTC 16:13 = 北京时间 00:13（JITTER_MINUTES=0）
         │
         ▼
    checkin.py：状态查询 → 领取 → 等待 10–15 秒复核 → 汇总
+   账号 2/3 开始前各随机等待 6–12 分钟（TRAE_CHECKIN_DELAY_MIN/MAX=360/720）
 ```
 
 | 组件 | 实际位置 | 职责 |
@@ -64,8 +81,12 @@ Chrome 已登录 trae.cn
 | 本地凭据文件 | 仓库根目录 `trae_session.txt` | 仅本机保存，已被 `.gitignore` 忽略 |
 | GitHub 凭据 | 本机 Git Credential Manager | 供 push 和 API 写 Secret 使用 |
 
-> 历史版本提到的 `%APPDATA%\TraeTools\read_session.py`、`sync_secrets.py`、`login-host`
-> 在当前机器**并不存在**，已从主流程移除。请勿再按那些路径操作。
+> 本机 `%APPDATA%\TraeTools\` 下实际存在并已验证可用：
+> `read_session.py`（离线读 Session）、`sync_secrets.py`（PyNaCl 写 Secret）、
+> `sync_all.ps1`（每 6 小时同步，计划任务 `TraeSecretSync`）、
+> `dispatch_checkin.ps1`（每日兜底触发，计划任务 `TraeCheckinDispatch`）、
+> `login-host\`（WebView2 登录窗口）、`pat.dpapi`（DPAPI 加密的 GitHub 凭据）。
+> 注意：两个计划任务均为「仅用户登录时运行」，注销或重启未登录时不会执行。
 
 ---
 
@@ -82,6 +103,8 @@ Chrome 已登录 trae.cn
 - `TRAE_SESSION_N` 与 `TRAE_JWT_N` **都为空**时停止扫描。
 - **长期运行必须有 Session**。JWT 只有约 8 小时，只能作为临时补充；JWT 失效时脚本会自动回退到 Session 换新。
 - `TRAE_DEVICE_ID_N` 建议固定为 Trae 客户端当前的 16 位设备号，减少风控波动；未配置则随机生成。
+- 账号 2 起的签到前随机等待由 `TRAE_CHECKIN_DELAY_MIN/MAX`（秒）控制，默认 60/120；当前 workflow 设为 **360/720（6–12 分钟）**。
+- 当前 Secrets 已配置 **3 个账号**：账号 1（SESSION+DEVICE_ID）、账号 2/3（SESSION+JWT+DEVICE_ID）。
 - 云端 secret 是**只写**的，设置后无法再读回明文；需要备份请保存在本机忽略文件中。
 
 ---
@@ -304,19 +327,22 @@ Invoke-RestMethod -Method Put `
 ```yaml
 on:
   schedule:
-    # UTC 23:08 = 北京时间 07:08，再随机延迟 0~30 分钟
-    - cron: "8 23 * * *"
+    # UTC 16:13 = 北京时间 00:13
+    - cron: "13 16 * * *"
 ```
 
 ```yaml
-JITTER_MINUTES: ${{ inputs.jitter_minutes || '30' }}
+JITTER_MINUTES: ${{ inputs.jitter_minutes || '0' }}
+TRAE_CHECKIN_DELAY_MIN: "360"   # 账号 2、3 开始前各随机等待 6–12 分钟
+TRAE_CHECKIN_DELAY_MAX: "720"
 ```
 
-- 实际执行窗口约 **07:08–07:38**。
+- 当前执行窗口约 **00:13–00:40**（3 个账号串行 + 两次 6–12 分钟间隔）。
+- 历史上曾配置为 07:08 + 0–30 分钟随机（07:23±15）；如需恢复，把 cron 改为 `8 23 * * *`、JITTER 默认改回 `'30'`。
 - 手动运行默认 0 延迟；`mode=verify` 只校验凭证，不领取积分。
 - `concurrency: trae-checkin` 防止重复领取。
-- `timeout-minutes: 30` 覆盖多账号等待与重试。
-- GitHub 定时任务可能整体延迟数分钟，属正常现象。
+- `timeout-minutes: 60` 覆盖多账号等待与重试。
+- **GitHub 定时可能延迟甚至不触发**，必须配合 6.3 的兜底与运行记录核查。
 
 ### 6.2 本机定时同步
 
@@ -332,10 +358,9 @@ JITTER_MINUTES: ${{ inputs.jitter_minutes || '30' }}
 
 GitHub 的 `schedule` 偶发延迟或漏触发（实测出现过 0 次 schedule 运行）。可在本机加兜底：
 
-- 计划任务 `TraeCheckinDispatch`：每天 07:08 启动
-- 脚本随机等待 0–30 分钟（07:08–07:38）
-- 调用 GitHub API `workflow_dispatch`（mode=run）
-- 与仓库 cron 并存；重复触发时，后一次看到「今日已签到」会直接跳过
+- 计划任务 `TraeCheckinDispatch`：每天 07:08 启动，随机等待 0–30 分钟后调用 GitHub API `workflow_dispatch`（mode=run）
+- 与仓库 cron（当前 00:13）并存：00:13 已签到时，07:08 这次只会复核并跳过；00:13 未触发时，由它在当天早上补跑
+- 若把 cron 改回 07:08 档，兜底时间与之一致，逻辑不变
 
 脚本位置：`%APPDATA%\TraeTools\dispatch_checkin.ps1`
 
@@ -359,7 +384,7 @@ GitHub 的 `schedule` 偶发延迟或漏触发（实测出现过 0 次 schedule 
 | 5 | 推送 workflow 到默认分支 | 否 |
 | 6 | 手动触发 `workflow_dispatch`，`mode=verify` | 否 |
 | 7 | 确认 Actions 汇总为成功 | 否 |
-| 8 | 次日 07:08–07:38 自动执行 | 否 |
+| 8 | 次日按 cron 自动执行（当前 00:13–00:40；兜底 07:08–07:38） | 否 |
 
 ---
 
@@ -390,7 +415,7 @@ Services/Checkin/CloudSecretSync.cs  # 桌面端自动同步 Secret
 2. 日志只打印长度、uid、过期时间；不打印完整凭证。
 3. 本地凭据文件必须被 `.gitignore` 或 `.git/info/exclude` 忽略（当前 `trae_session.txt` 已被两层忽略）。
 4. PAT 最小权限、定期轮换；不用时删除 Secret 或撤销 token。
-5. 多账号串行 + 随机等待（60–120 秒）+ 启动错峰，降低 9074 概率。
+5. 多账号串行 + 随机等待（`TRAE_CHECKIN_DELAY_MIN/MAX`，当前 6–12 分钟）+ 9074 冷却 45–75 秒，降低风控概率。
 6. 截图、聊天、工单中不要粘贴 Session；如已泄露，立即在 Trae 退出登录使旧 Session 失效。
 
 ---
@@ -408,7 +433,11 @@ Services/Checkin/CloudSecretSync.cs  # 桌面端自动同步 Secret
 | Cookie 解密失败 | Chrome 使用 `v20` app-bound，或 DPAPI 用户不匹配 | 改用 DevTools 手动复制 |
 | 换机后无法解密 Cookie | DPAPI 绑定原 Windows 用户 | 在原机提取 Session 字符串，或在新机重新登录 |
 | `git push` 报 `CRYPT_E_NO_REVOCATION_CHECK` | 代理/加速工具导致吊销检查失败 | 使用 OpenSSL + 受信任 CA 包推送（不要全局关闭 SSL 验证） |
-| Actions 未按时运行 | GitHub 定时延迟；公开仓库 60 天无提交会停用 schedule | 手动触发一次；保持仓库有提交 |
+| Actions 未按时运行 | GitHub 定时延迟/未触发；公开仓库 60 天无提交会停用 schedule | 查 `actions/runs?event=schedule` 实际运行数；手动触发补跑；依靠 `TraeCheckinDispatch` 兜底 |
+| 定时配置正确但 `schedule` 运行数为 0 | 平台侧未调度（配置本身无问题） | 不要反复改 cron 试错；用兜底触发并观察次日记录 |
+| 日志显示「获得 0 积分」 | `claim` 响应不含 credits 字段 | 以复核 `status.credits` 为准（脚本已修复） |
+| 汇总只报「TRAE_JWT 已失效」 | 旧版本汇总覆盖了真实失败原因 | 看完整日志；新版本会同时显示业务失败原因（如 9074） |
+| `git fetch/push` 反复 Connection reset | 直连 git 协议被干扰 | 改用 `gh-proxy.com` 镜像或 GitHub API 同步 |
 
 ---
 
@@ -418,7 +447,8 @@ Services/Checkin/CloudSecretSync.cs  # 桌面端自动同步 Secret
 - [ ] `GetUserInfo.Result.UserID` 等于目标账号 uid
 - [ ] GitHub Secrets 中存在 `TRAE_SESSION`、`TRAE_DEVICE_ID`
 - [ ] 手动 `workflow_dispatch(mode=verify)` 运行成功
-- [ ] 次日在 07:08–07:38 自动运行并签到成功
+- [ ] 次日按 cron（当前 00:13–00:40）自动运行并签到成功；若未触发，兜底任务在 07:08–07:38 补跑
+- [ ] `event=schedule` 或兜底 dispatch 至少有一条当日运行记录
 - [ ] 桌面端重新登录后，Secret 能自动更新（`CloudSecretSync` 日志可见）
 
 ---
@@ -552,7 +582,7 @@ encrypted = base64.b64encode(
 ```yaml
 on:
   schedule:
-    - cron: "8 23 * * *"        # 北京时间 07:08
+    - cron: "13 16 * * *"       # 北京时间 00:13
   workflow_dispatch:
     inputs:
       mode:
@@ -569,7 +599,7 @@ concurrency:
 jobs:
   checkin:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -577,7 +607,9 @@ jobs:
       - name: Run checkin
         env:
           MODE: ${{ inputs.mode }}
-          JITTER_MINUTES: ${{ inputs.jitter_minutes || '30' }}
+          JITTER_MINUTES: ${{ inputs.jitter_minutes || '0' }}
+          TRAE_CHECKIN_DELAY_MIN: "360"
+          TRAE_CHECKIN_DELAY_MAX: "720"
           TRAE_SESSION: ${{ secrets.TRAE_SESSION }}
           TRAE_JWT: ${{ secrets.TRAE_JWT }}
           TRAE_DEVICE_ID: ${{ secrets.TRAE_DEVICE_ID }}
